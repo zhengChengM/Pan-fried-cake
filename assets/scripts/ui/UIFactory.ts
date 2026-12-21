@@ -149,15 +149,29 @@ export function createPanel(
     return node;
 }
 
+export type ButtonVariant = 'solid' | 'gradient' | 'soft' | 'outline' | 'tab' | 'text';
+
 export interface ButtonStyle {
     fill: string;
     textColor?: string;
     fontSize?: number;
     radius?: number;
     bold?: boolean;
+    /** 视觉变体：实心 / 高光渐变 / 半透明 / 描边 / 选项卡 */
+    variant?: ButtonVariant;
+    /** 描边颜色，soft / outline 不填时自动由 fill 推导 */
+    stroke?: string;
+    /** 选中态填充色，配合 setActive 使用 */
+    activeFill?: string;
+    /** 选中态文字颜色 */
+    activeTextColor?: string;
+    /** 是否绘制投影 */
+    shadow?: boolean;
+    /** 文字前的小图标字符，例如 '×'、'‹'、'›'、'↺' */
+    icon?: string;
 }
 
-/** 纯代码按钮：圆角背景 + 文字 + 按下缩放反馈 */
+/** 纯代码按钮：支持多种视觉变体、按下缩放与选中态 */
 export class ButtonView {
     readonly node: Node;
     readonly label: Label;
@@ -167,7 +181,9 @@ export class ButtonView {
     private readonly height: number;
     private readonly radius: number;
     private readonly style: ButtonStyle;
+    private _text: string;
     private _enabled = true;
+    private _active = false;
     private _handler: (() => void) | null = null;
 
     constructor(parent: Node, text: string, width: number, height: number, style: ButtonStyle) {
@@ -175,14 +191,15 @@ export class ButtonView {
         this.height = height;
         this.radius = style.radius ?? height / 2;
         this.style = style;
+        this._text = text;
 
         this.node = createNode('Button', parent, width, height);
         this.graphics = this.node.addComponent(Graphics);
-        this.redraw(style.fill);
 
-        this.label = createLabel(this.node, text, style.fontSize ?? 30, hexColor(style.textColor ?? '#FFFFFF'), {
+        this.label = createLabel(this.node, this.displayText(), style.fontSize ?? 30, hexColor(style.textColor ?? '#FFFFFF'), {
             bold: style.bold ?? true,
         });
+        this.redraw();
 
         this.node.on(Node.EventType.TOUCH_START, this.onTouchStart, this);
         this.node.on(Node.EventType.TOUCH_END, this.onTouchEnd, this);
@@ -199,26 +216,95 @@ export class ButtonView {
             return;
         }
         this._enabled = enabled;
-        this.redraw(enabled ? this.style.fill : this.disabledFill());
-        this.label.color = hexColor(enabled ? (this.style.textColor ?? '#FFFFFF') : '#FFFFFF', enabled ? 255 : 130);
+        this.redraw();
     }
 
     setText(text: string): void {
-        this.label.string = text;
+        this._text = text;
+        this.label.string = this.displayText();
     }
 
-    setFill(hex: string): void {
-        this.style.fill = hex;
-        this.redraw(hex);
+    /** 切换选中态（选项卡、模式切换等） */
+    setActive(active: boolean): void {
+        if (this._active === active) {
+            return;
+        }
+        this._active = active;
+        this.redraw();
     }
 
-    private disabledFill(): string {
-        return '#4A4A52';
+    private displayText(): string {
+        const icon = this.style.icon;
+        if (!icon) {
+            return this._text;
+        }
+        return this._text ? `${icon} ${this._text}` : icon;
     }
 
-    private redraw(fillHex: string): void {
-        this.graphics.clear();
-        drawRoundRect(this.graphics, this.width, this.height, this.radius, hexColor(fillHex));
+    private redraw(): void {
+        const g = this.graphics;
+        g.clear();
+
+        const variant = this.style.variant ?? 'solid';
+        const active = this._active && this._enabled;
+        const fillHex = this._enabled
+            ? (active && this.style.activeFill ? this.style.activeFill : this.style.fill)
+            : '#4A4A52';
+        const fill = hexColor(fillHex);
+
+        // 投影：让主按钮从背景里“浮”起来
+        if (this.style.shadow && this._enabled) {
+            g.fillColor = new Color(0, 0, 0, 80);
+            g.roundRect(-this.width / 2, -this.height / 2 - 5, this.width, this.height, this.radius);
+            g.fill();
+        }
+
+        // 半透明 / 描边 / 纯文字变体降低底色存在感
+        const alpha = variant === 'outline' ? 46 : variant === 'soft' ? 150 : variant === 'text' ? 0 : 255;
+        drawRoundRect(g, this.width, this.height, this.radius, new Color(fill.r, fill.g, fill.b, alpha));
+
+        // 顶部高光：实心按钮做出微微隆起的感觉，主按钮更明显
+        if (variant === 'solid' || variant === 'gradient' || variant === 'tab') {
+            g.fillColor = new Color(255, 255, 255, variant === 'gradient' ? 52 : 24);
+            g.roundRect(-this.width / 2 + 4, this.height * 0.08, this.width - 8, this.height * 0.32, this.radius * 0.7);
+            g.fill();
+        }
+
+        // 描边：浅色内描边让按钮边界更清晰；选中态用更亮的描边
+        if (this._enabled && variant !== 'text') {
+            let strokeColor: Color;
+            if (active) {
+                strokeColor = lighten(fill, 0.32);
+            } else if (this.style.stroke) {
+                strokeColor = hexColor(this.style.stroke);
+            } else {
+                strokeColor = lighten(fill, 0.24);
+            }
+            strokeColor.a = variant === 'outline' ? 235 : variant === 'soft' ? 200 : 150;
+            g.lineWidth = variant === 'outline' ? 2.5 : 2;
+            g.strokeColor = strokeColor;
+            g.roundRect(-this.width / 2, -this.height / 2, this.width, this.height, this.radius);
+            g.stroke();
+        }
+
+        // 选项卡 / 文字页签选中时在底部加一条指示条
+        if ((variant === 'tab' || variant === 'text') && active) {
+            g.fillColor = hexColor(this.style.activeFill ?? '#FFC94D');
+            const barW = variant === 'text' ? 40 : 52;
+            const barH = variant === 'text' ? 4 : 6;
+            g.roundRect(-barW / 2, -this.height / 2 + (variant === 'text' ? 2 : 7), barW, barH, barH / 2);
+            g.fill();
+        }
+
+        if (this.label) {
+            if (!this._enabled) {
+                this.label.color = hexColor('#FFFFFF', 120);
+            } else if (active && this.style.activeTextColor) {
+                this.label.color = hexColor(this.style.activeTextColor);
+            } else {
+                this.label.color = hexColor(this.style.textColor ?? '#FFFFFF');
+            }
+        }
     }
 
     private onTouchStart(): void {

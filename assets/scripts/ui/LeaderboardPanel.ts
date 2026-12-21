@@ -1,12 +1,11 @@
 /**
- * 排行榜界面：全国 / 省 / 市 / 好友 四档榜单，每档内可切「步数榜 / 用时榜」。
+ * 排行榜界面：全国 / 省 / 市 / 好友 四档榜单，统一按步数排名，步数相同再比用时。
  * 数据全部来自 LeaderboardService；定位失败时支持点击地区标签手选省份兜底。
  */
 
 import { BlockInputEvents, Color, Graphics, Label, Node, UITransform } from 'cc';
 import { DifficultyKey, GameMode } from '../core/PancakeGame';
 import {
-    BoardMetric,
     BoardResult,
     BoardRow,
     BoardScope,
@@ -35,7 +34,6 @@ type PanelScope = BoardScope | 'friends';
 const COLOR_TEXT = '#F6E9D8';
 const COLOR_TEXT_DIM = '#B9A695';
 const COLOR_PRIMARY = '#E0913F';
-const COLOR_BLOCK = '#3A2F29';
 const COLOR_BORDER = '#4A3830';
 const COLOR_CARD = '#2E2521';
 const COLOR_GOLD = '#FFC94D';
@@ -48,6 +46,14 @@ const PROVINCES: string[] = [
     '云南省', '西藏自治区', '陕西省', '甘肃省', '青海省', '宁夏回族自治区', '新疆维吾尔自治区',
     '香港特别行政区', '澳门特别行政区', '台湾省',
 ];
+
+/** 与主菜单难度卡片的强调色保持一致 */
+const DIFF_ACCENT: Record<DifficultyKey, string> = {
+    easy: '#7ED0A0',
+    normal: '#7FB6F0',
+    hard: '#F0A85C',
+    expert: '#E2707E',
+};
 
 /** 「江苏省」→「江苏」，「广西壮族自治区」→「广西」，用于列表里压缩宽度 */
 function shortRegion(name: string): string {
@@ -64,7 +70,7 @@ interface RowItem {
     highlight: boolean;
 }
 
-/** 单行榜单条目 */
+/** 单行榜单条目：前三名有奖牌底色、圆形名次徽章，冠军额外加小皇冠 */
 class BoardRowView {
     readonly node: Node;
     private readonly graphics: Graphics;
@@ -102,13 +108,56 @@ class BoardRowView {
         }
         this.node.active = true;
         this.graphics.clear();
-        const fill = item.highlight ? '#4A3A2C' : even ? '#332823' : '#2A211D';
-        drawRoundRect(this.graphics, this.width, this.height, 14, hexColor(fill));
+
+        const medal = item.rank >= 1 && item.rank <= 3;
+        let fill = item.highlight ? '#4A3A2C' : even ? '#332823' : '#2A211D';
+        if (medal) {
+            fill = item.rank === 1 ? '#4A3A1E' : item.rank === 2 ? '#363C44' : '#433026';
+        }
+        drawRoundRect(this.graphics, this.width, this.height, 16, hexColor(fill));
+
+        if (medal) {
+            this.drawMedal(item.rank);
+        }
 
         this.rankLabel.string = `${item.rank}`;
-        this.rankLabel.color = hexColor(item.rank === 1 ? COLOR_GOLD : item.rank === 2 ? '#D8DEE9' : item.rank === 3 ? '#E0A06A' : COLOR_TEXT_DIM);
+        if (medal) {
+            this.rankLabel.color = hexColor(item.rank === 1 ? '#5A3A0A' : item.rank === 2 ? '#2A2E36' : '#4A2A12');
+        } else {
+            this.rankLabel.color = hexColor(item.highlight ? COLOR_GOLD : COLOR_TEXT_DIM);
+        }
         this.nameLabel.string = item.name;
+        this.nameLabel.color = hexColor(
+            item.rank === 1 ? COLOR_GOLD : item.rank === 2 ? '#E6EBF2' : item.rank === 3 ? '#F0C39A' : COLOR_TEXT,
+        );
         this.valueLabel.string = item.value;
+    }
+
+    /** 前三名的圆形奖牌；冠军头顶再加一顶小皇冠 */
+    private drawMedal(rank: number): void {
+        const g = this.graphics;
+        const cx = -this.width / 2 + 40;
+        const color = rank === 1 ? COLOR_GOLD : rank === 2 ? '#D8DEE9' : '#E0A06A';
+        g.fillColor = hexColor(color);
+        g.circle(cx, 0, 20);
+        g.fill();
+        g.lineWidth = 2;
+        g.strokeColor = hexColor('#2A1E1A', 130);
+        g.circle(cx, 0, 20);
+        g.stroke();
+
+        if (rank === 1) {
+            g.fillColor = hexColor(COLOR_GOLD);
+            g.moveTo(cx - 13, 18);
+            g.lineTo(cx - 13, 28);
+            g.lineTo(cx - 5, 23);
+            g.lineTo(cx, 30);
+            g.lineTo(cx + 5, 23);
+            g.lineTo(cx + 13, 28);
+            g.lineTo(cx + 13, 18);
+            g.close();
+            g.fill();
+        }
     }
 }
 
@@ -121,8 +170,7 @@ export class LeaderboardPanel {
     private regionLabel!: Label;
 
     private readonly scopeButtons: Record<string, ButtonView> = {};
-    private readonly metricButtons: Record<string, ButtonView> = {};
-    private readonly modeButtons: Record<string, ButtonView> = {};
+    private modeButton!: ButtonView;
     private readonly diffButtons: Record<string, ButtonView> = {};
 
     private listRoot!: Node;
@@ -144,7 +192,6 @@ export class LeaderboardPanel {
     private page = 0;
     private total = 0;
     private scope: PanelScope = 'national';
-    private metric: BoardMetric = 'steps';
     private mode: GameMode = 'classic';
     private diff: DifficultyKey = 'easy';
     private region: Region | null = null;
@@ -216,7 +263,13 @@ export class LeaderboardPanel {
         this.titleLabel = createLabel(this.card, '排行榜', 46, hexColor(COLOR_TEXT), { bold: true });
         this.titleLabel.node.setPosition(0, 0, 0);
 
-        this.closeButton = new ButtonView(this.card, '关闭', 110, 56, { fill: COLOR_BLOCK, fontSize: 24 });
+        this.closeButton = new ButtonView(this.card, '关闭', 110, 56, {
+            fill: '#332823',
+            fontSize: 22,
+            variant: 'outline',
+            stroke: '#6B5E57',
+            icon: '×',
+        });
         this.closeButton.onClick(() => this.hide());
 
         this.regionLabel = createLabel(this.card, '', 24, hexColor(COLOR_TEXT_DIM), { width: this.cardW - 120 });
@@ -230,32 +283,29 @@ export class LeaderboardPanel {
             { key: 'friends', label: '好友' },
         ];
         for (const item of scopes) {
-            const button = new ButtonView(this.card, item.label, 150, 64, { fill: COLOR_BLOCK, fontSize: 26 });
+            const button = new ButtonView(this.card, item.label, 146, 64, {
+                fill: '#2A211D',
+                fontSize: 26,
+                variant: 'tab',
+                stroke: COLOR_BORDER,
+                activeFill: COLOR_PRIMARY,
+            });
             button.onClick(() => this.pickScope(item.key));
             this.scopeButtons[item.key] = button;
         }
 
-        // 指标 + 模式
-        const metrics: { key: BoardMetric; label: string }[] = [
-            { key: 'steps', label: '步数榜' },
-            { key: 'time', label: '用时榜' },
-        ];
-        for (const item of metrics) {
-            const button = new ButtonView(this.card, item.label, 160, 58, { fill: COLOR_BLOCK, fontSize: 24 });
-            button.onClick(() => this.pickMetric(item.key));
-            this.metricButtons[item.key] = button;
-        }
-        const modes: { key: GameMode; label: string }[] = [
-            { key: 'classic', label: '基础' },
-            { key: 'limited', label: '限步' },
-        ];
-        for (const item of modes) {
-            const button = new ButtonView(this.card, item.label, 120, 58, { fill: COLOR_BLOCK, fontSize: 24 });
-            button.onClick(() => this.pickMode(item.key));
-            this.modeButtons[item.key] = button;
-        }
+        // 模式切换：与难度文字页签同一行
+        this.modeButton = new ButtonView(this.card, '基础模式', 144, 46, {
+            fill: '#2A211D',
+            fontSize: 22,
+            variant: 'soft',
+            stroke: '#4E9BC4',
+            textColor: '#9CC7E0',
+            radius: 12,
+        });
+        this.modeButton.onClick(() => this.pickMode(this.mode === 'classic' ? 'limited' : 'classic'));
 
-        // 难度筛选
+        // 难度：纯文字页签，选中后文字变为对应难度色
         const diffs: { key: DifficultyKey; label: string }[] = [
             { key: 'easy', label: '入门' },
             { key: 'normal', label: '普通' },
@@ -263,7 +313,14 @@ export class LeaderboardPanel {
             { key: 'expert', label: '专家' },
         ];
         for (const item of diffs) {
-            const button = new ButtonView(this.card, item.label, 148, 56, { fill: COLOR_BLOCK, fontSize: 24 });
+            const button = new ButtonView(this.card, item.label, 106, 46, {
+                fill: DIFF_ACCENT[item.key],
+                textColor: COLOR_TEXT_DIM,
+                activeTextColor: DIFF_ACCENT[item.key],
+                fontSize: 24,
+                variant: 'text',
+                radius: 12,
+            });
             button.onClick(() => this.pickDifficulty(item.key));
             this.diffButtons[item.key] = button;
         }
@@ -273,9 +330,23 @@ export class LeaderboardPanel {
         this.statusLabel = createLabel(this.card, '', 26, hexColor(COLOR_TEXT_DIM), { width: this.cardW - 80 });
         this.statusLabel.node.active = false;
 
-        this.prevButton = new ButtonView(this.card, '上一页', 150, 56, { fill: COLOR_BLOCK, fontSize: 24 });
+        this.prevButton = new ButtonView(this.card, '上一页', 150, 56, {
+            fill: '#2A211D',
+            fontSize: 24,
+            variant: 'outline',
+            stroke: '#5A4A40',
+            textColor: '#C9B8A8',
+            icon: '‹',
+        });
         this.prevButton.onClick(() => this.turnPage(-1));
-        this.nextButton = new ButtonView(this.card, '下一页', 150, 56, { fill: COLOR_BLOCK, fontSize: 24 });
+        this.nextButton = new ButtonView(this.card, '下一页', 150, 56, {
+            fill: '#2A211D',
+            fontSize: 24,
+            variant: 'outline',
+            stroke: '#5A4A40',
+            textColor: '#C9B8A8',
+            icon: '›',
+        });
         this.nextButton.onClick(() => this.turnPage(1));
         this.pageLabel = createLabel(this.card, '1/1', 26, hexColor(COLOR_TEXT_DIM), { width: 120 });
 
@@ -308,8 +379,8 @@ export class LeaderboardPanel {
 
         // 范围 tab：固定宽度排一行（设计分辨率 720，卡片 680 内可放下）
         const innerW = cardW - 40;
-        const scopeW = 150;
-        const scopeGap = 10;
+        const scopeW = 146;
+        const scopeGap = 8;
         const scopeRowW = scopeW * 4 + scopeGap * 3;
         const scopeY = top - 176;
         const scopeKeys: PanelScope[] = ['national', 'province', 'city', 'friends'];
@@ -318,36 +389,27 @@ export class LeaderboardPanel {
             button.node.setPosition(-scopeRowW / 2 + scopeW / 2 + i * (scopeW + scopeGap), scopeY, 0);
         }
 
-        // 指标 + 模式
-        const metricY = top - 250;
-        const metricGroupW = 160 * 2 + 10;
-        const modeGroupW = 120 * 2 + 10;
-        const groupGap = 20;
-        const totalW = metricGroupW + modeGroupW + groupGap;
-        const startX = -totalW / 2;
-        this.metricButtons.steps.node.setPosition(startX + 80, metricY, 0);
-        this.metricButtons.time.node.setPosition(startX + 80 + 170, metricY, 0);
-        const modeStart = startX + metricGroupW + groupGap;
-        this.modeButtons.classic.node.setPosition(modeStart + 60, metricY, 0);
-        this.modeButtons.limited.node.setPosition(modeStart + 60 + 130, metricY, 0);
-
-        // 难度
-        const diffY = top - 318;
+        // 难度文字页签 + 模式切换同一行
+        const diffY = top - 250;
         const diffGap = 10;
-        const diffW = 148;
+        const diffW = 106;
+        const modeW = 144;
         const diffRowW = diffW * 4 + diffGap * 3;
+        const totalW = diffRowW + 12 + modeW;
+        const startX = -totalW / 2;
         const diffKeys: DifficultyKey[] = ['easy', 'normal', 'hard', 'expert'];
         for (let i = 0; i < diffKeys.length; i++) {
             const button = this.diffButtons[diffKeys[i]];
-            button.node.setPosition(-diffRowW / 2 + diffW / 2 + i * (diffW + diffGap), diffY, 0);
+            button.node.setPosition(startX + diffW / 2 + i * (diffW + diffGap), diffY, 0);
         }
+        this.modeButton.node.setPosition(startX + diffRowW + 12 + modeW / 2, diffY, 0);
 
         // 列表区域
-        const listTop = top - 360;
+        const listTop = top - 300;
         const pagerY = -cardH / 2 + 168;
         const listBottom = pagerY + 52;
         const rowH = 62;
-        const rowGap = 6;
+        const rowGap = 8;
         const available = listTop - listBottom - 12;
         const pageSize = Math.max(4, Math.min(8, Math.floor((available + rowGap) / (rowH + rowGap))));
         if (pageSize !== this.pageSize) {
@@ -383,31 +445,28 @@ export class LeaderboardPanel {
 
     private styleTabs(): void {
         for (const key of Object.keys(this.scopeButtons)) {
-            this.scopeButtons[key].setFill(key === this.scope ? COLOR_PRIMARY : COLOR_BLOCK);
+            this.scopeButtons[key].setActive(key === this.scope);
         }
-        for (const key of Object.keys(this.metricButtons)) {
-            this.metricButtons[key].setFill(key === this.metric ? COLOR_PRIMARY : COLOR_BLOCK);
-        }
-        for (const key of Object.keys(this.modeButtons)) {
-            this.modeButtons[key].setFill(key === this.mode ? COLOR_PRIMARY : COLOR_BLOCK);
-        }
+        this.modeButton.setText(this.mode === 'classic' ? '基础模式' : '限步模式');
         for (const key of Object.keys(this.diffButtons)) {
-            this.diffButtons[key].setFill(key === this.diff ? COLOR_PRIMARY : COLOR_BLOCK);
+            this.diffButtons[key].setActive(key === this.diff);
         }
     }
 
     private updateRegionLabel(): void {
-        let text = '全国';
         if (this.scope === 'province') {
-            text = this.region && this.region.province ? this.region.province : '未设置地区';
+            const text = this.region && this.region.province ? this.region.province : '未设置地区';
+            this.regionLabel.string = `地区：${text} · 点此更改`;
         } else if (this.scope === 'city') {
-            text = this.region && this.region.city
+            const text = this.region && this.region.city
                 ? `${shortRegion(this.region.province)} · ${this.region.city}`
                 : '未获取到城市';
+            this.regionLabel.string = `地区：${text} · 点此更改`;
         } else if (this.scope === 'friends') {
-            text = '好友';
+            this.regionLabel.string = '和好友比拼，看看谁更会翻';
+        } else {
+            this.regionLabel.string = '全国玩家同场竞技';
         }
-        this.regionLabel.string = `地区：${text}　点此更改`;
     }
 
     // ------------------------------------------------------------ 交互
@@ -420,16 +479,6 @@ export class LeaderboardPanel {
         this.page = 0;
         this.styleTabs();
         this.updateRegionLabel();
-        this.refresh();
-    }
-
-    private pickMetric(metric: BoardMetric): void {
-        if (this.metric === metric) {
-            return;
-        }
-        this.metric = metric;
-        this.page = 0;
-        this.styleTabs();
         this.refresh();
     }
 
@@ -486,7 +535,7 @@ export class LeaderboardPanel {
 
         try {
             if (this.scope === 'friends') {
-                const friend = await fetchFriendBoard(this.diff, this.mode, this.metric);
+                const friend = await fetchFriendBoard(this.diff, this.mode, 'steps');
                 if (seq !== this.requestSeq) {
                     return;
                 }
@@ -511,7 +560,7 @@ export class LeaderboardPanel {
 
             const result = await fetchBoard({
                 scope: this.scope,
-                metric: this.metric,
+                metric: 'steps',
                 difficulty: this.diff,
                 mode: this.mode,
                 region: this.region,
@@ -571,10 +620,8 @@ export class LeaderboardPanel {
         };
     }
 
+    /** 步数是排名基础，用时只用于同步数时区分先后，展示时两者都给 */
     private metricValue(steps: number, timeMs: number): string {
-        if (this.metric === 'time') {
-            return `${formatDuration(timeMs, 2)} · ${steps} 步`;
-        }
         return `${steps} 步 · ${formatDuration(timeMs, 2)}`;
     }
 
@@ -636,7 +683,13 @@ export class LeaderboardPanel {
         const title = createLabel(card, '选择地区', 40, hexColor(COLOR_TEXT), { bold: true });
         title.node.setPosition(0, cardH / 2 - 52, 0);
 
-        const close = new ButtonView(card, '关闭', 100, 52, { fill: COLOR_BLOCK, fontSize: 22 });
+        const close = new ButtonView(card, '关闭', 100, 52, {
+            fill: '#332823',
+            fontSize: 22,
+            variant: 'outline',
+            stroke: '#6B5E57',
+            icon: '×',
+        });
         close.node.setPosition(cardW / 2 - 66, cardH / 2 - 52, 0);
         close.onClick(() => this.closePicker());
 
@@ -648,12 +701,31 @@ export class LeaderboardPanel {
         const pagerY = -cardH / 2 + 150;
         pageLabel.node.setPosition(0, pagerY, 0);
 
-        const prev = new ButtonView(card, '上一页', 140, 52, { fill: COLOR_BLOCK, fontSize: 22 });
+        const prev = new ButtonView(card, '上一页', 140, 52, {
+            fill: '#2A211D',
+            fontSize: 22,
+            variant: 'outline',
+            stroke: '#5A4A40',
+            textColor: '#C9B8A8',
+            icon: '‹',
+        });
         prev.node.setPosition(-120, pagerY, 0);
-        const next = new ButtonView(card, '下一页', 140, 52, { fill: COLOR_BLOCK, fontSize: 22 });
+        const next = new ButtonView(card, '下一页', 140, 52, {
+            fill: '#2A211D',
+            fontSize: 22,
+            variant: 'outline',
+            stroke: '#5A4A40',
+            textColor: '#C9B8A8',
+            icon: '›',
+        });
         next.node.setPosition(120, pagerY, 0);
 
-        const locate = new ButtonView(card, '重新定位', 240, 54, { fill: COLOR_BLOCK, fontSize: 22 });
+        const locate = new ButtonView(card, '重新定位', 240, 54, {
+            fill: '#332823',
+            fontSize: 22,
+            variant: 'soft',
+            stroke: '#6B8FA8',
+        });
         locate.node.setPosition(0, -cardH / 2 + 76, 0);
         locate.onClick(() => {
             locate.setText('定位中…');
@@ -680,7 +752,13 @@ export class LeaderboardPanel {
         const gapY = 14;
         const buttons: ButtonView[] = [];
         for (let i = 0; i < pageSize; i++) {
-            const button = new ButtonView(card, '', cellW, cellH, { fill: COLOR_BLOCK, fontSize: 22 });
+            const button = new ButtonView(card, '', cellW, cellH, {
+                fill: '#3A2F29',
+                fontSize: 22,
+                variant: 'soft',
+                stroke: '#4A3830',
+                radius: 14,
+            });
             const col = i % 2;
             const row = Math.floor(i / 2);
             button.node.setPosition(-cellW / 2 - gapX / 2 + col * (cellW + gapX), gridTop - cellH / 2 - row * (cellH + gapY), 0);

@@ -19,17 +19,19 @@ export interface DifficultyConfig {
     minCount: number;
     /** 最多煎饼数 */
     maxCount: number;
-    /** 局面最优步数下限，低于该值的局面会被丢弃，避免「一翻就好」的无聊关卡 */
+    /** 最优步数下限，低于该值的局面直接丢弃，避免「一翻就好」的无聊关卡 */
     minOptimal: number;
+    /** 最优步数上限，高于该值的局面同样丢弃，保证每个难度的手感稳定 */
+    maxOptimal: number;
     /** 卡片用的颜色（十六进制字符串，渲染层自行解析） */
     accent: string;
 }
 
 export const DIFFICULTIES: DifficultyConfig[] = [
-    { key: 'easy', name: '入门', minCount: 3, maxCount: 4, minOptimal: 2, accent: '#7ED0A0' },
-    { key: 'normal', name: '普通', minCount: 5, maxCount: 6, minOptimal: 3, accent: '#7FB6F0' },
-    { key: 'hard', name: '困难', minCount: 7, maxCount: 8, minOptimal: 4, accent: '#F0A85C' },
-    { key: 'expert', name: '专家', minCount: 9, maxCount: 10, minOptimal: 5, accent: '#E2707E' },
+    { key: 'easy', name: '入门', minCount: 3, maxCount: 4, minOptimal: 2, maxOptimal: 3, accent: '#7ED0A0' },
+    { key: 'normal', name: '普通', minCount: 5, maxCount: 6, minOptimal: 3, maxOptimal: 5, accent: '#7FB6F0' },
+    { key: 'hard', name: '困难', minCount: 7, maxCount: 8, minOptimal: 4, maxOptimal: 6, accent: '#F0A85C' },
+    { key: 'expert', name: '专家', minCount: 9, maxCount: 10, minOptimal: 5, maxOptimal: 8, accent: '#E2707E' },
 ];
 
 export function getDifficulty(key: DifficultyKey): DifficultyConfig {
@@ -57,30 +59,63 @@ export function starRating(moves: number, optimal: number): number {
 
 /**
  * 随机生成一局符合难度要求的局面。
- * 规则：先随机排列，再用最优解求解器过滤掉低于 minOptimal 的「无效局面」。
+ * 规则：煎饼数量在难度区间内均匀随机，排列用 Fisher-Yates 完全随机打乱，
+ * 再用最优解求解器筛掉最优步数不在 [minOptimal, maxOptimal] 区间的局面。
+ * 这样同一难度内每个合法局面出现的概率相同，不会偏向简单或困难的排列；
+ * 同时尽量避开与上一局完全相同的排列，减少连续重复的观感。
  */
-export function generatePuzzle(diff: DifficultyKey, rng: () => number = Math.random): number[] {
+export function generatePuzzle(diff: DifficultyKey, rng: () => number = Math.random, avoid?: readonly number[] | null): number[] {
     const cfg = getDifficulty(diff);
     const span = cfg.maxCount - cfg.minCount + 1;
 
-    for (let guard = 0; guard < 500; guard++) {
+    // 兜底：记录最接近目标区间的局面，避免极端情况下返回一步可解的排列
+    let closest: number[] | null = null;
+    let closestDistance = Number.POSITIVE_INFINITY;
+
+    for (let guard = 0; guard < 3000; guard++) {
         const n = cfg.minCount + Math.floor(rng() * span);
         const stack = shuffle(n, rng);
         if (isSorted(stack)) {
             continue;
         }
-        if (optimalSteps(stack) >= cfg.minOptimal) {
+        // 尽量不和上一局完全相同，避免连续两局摆出一模一样的煎饼堆
+        if (avoid && sameStack(stack, avoid)) {
+            continue;
+        }
+        const steps = optimalSteps(stack);
+        if (steps >= cfg.minOptimal && steps <= cfg.maxOptimal) {
             return stack;
+        }
+        const distance = steps < cfg.minOptimal ? cfg.minOptimal - steps : steps - cfg.maxOptimal;
+        if (distance < closestDistance) {
+            closestDistance = distance;
+            closest = stack;
         }
     }
 
-    // 极端兜底（正常随机几乎不可能走到这里）：用倒序局面保证可玩且非一步可解
-    const n = cfg.maxCount;
-    const fallback: number[] = [];
-    for (let i = n; i >= 1; i--) {
-        fallback.push(i);
+    return closest ?? descendingStack(cfg.maxCount);
+}
+
+/** 判断两个煎饼堆是否完全一致 */
+function sameStack(a: readonly number[], b: readonly number[]): boolean {
+    if (a.length !== b.length) {
+        return false;
     }
-    return fallback;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** 从大到小排列，仅作为生成器的最终兜底 */
+function descendingStack(n: number): number[] {
+    const stack: number[] = [];
+    for (let i = n; i >= 1; i--) {
+        stack.push(i);
+    }
+    return stack;
 }
 
 /** Fisher-Yates 洗牌，复制后返回，不修改入参。 */

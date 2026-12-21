@@ -5,22 +5,9 @@
 
 import { _decorator, Color, Component, Graphics, Label, Node, UITransform, Vec3 } from 'cc';
 import { createLabel, darken, hexColor, lighten, luminance, UI_LAYER } from '../ui/UIFactory';
+import { drawTopping, getSkin } from './PancakeSkins';
 
 const { ccclass } = _decorator;
-
-/** 10 种煎饼配色（按数值从小到大，暖色 → 冷色，保证相邻数值也能区分） */
-const PALETTE: string[] = [
-    '#F7C873',
-    '#F0A85C',
-    '#E88B4A',
-    '#DE6E44',
-    '#D2555A',
-    '#C05C8A',
-    '#9A63B8',
-    '#6C7BD1',
-    '#4E9BC4',
-    '#3FAF9A',
-];
 
 const HIGHLIGHT_GREEN = '#7BE495';
 
@@ -47,7 +34,8 @@ export class PancakeNode extends Component {
         const t = total > 1 ? (value - 1) / (total - 1) : 0;
         this.radiusX = 110 + t * 175;
         this.radiusY = 22 + t * 12;
-        this.baseColor = hexColor(PALETTE[(value - 1) % PALETTE.length]);
+        // 每个数值对应一种口味：饼身颜色 + 表面纹理全部不同
+        this.baseColor = hexColor(getSkin(value).base);
 
         const transform = this.node.getComponent(UITransform) ?? this.node.addComponent(UITransform);
         // 命中区域比可视区域略大一点，手指点击更跟手
@@ -92,6 +80,9 @@ export class PancakeNode extends Component {
         g.fillColor = lighten(main, 0.32);
         g.ellipse(0, ry * 0.2, rx * 0.86, ry * 0.6);
         g.fill();
+
+        // 口味纹理（蓝莓、巧克力豆、焦糖淋面等），画在饼身之上、描边之下
+        drawTopping(g, getSkin(this.value), rx, ry);
 
         // 外圈描边
         g.lineWidth = 3;

@@ -31,6 +31,7 @@ export class GameScene extends Component {
     private fxLayer!: Node;
     private readonly fsm = new StateMachine();
     private game: PancakeGame | null = null;
+    private lastPuzzle: number[] | null = null;
     private diff: DifficultyKey = 'easy';
     private mode: GameMode = 'classic';
     private sfx: AudioManager | null = null;
@@ -117,7 +118,8 @@ export class GameScene extends Component {
         this.diff = diff;
         this.mode = mode;
 
-        this.game = new PancakeGame(generatePuzzle(diff), mode);
+        this.game = new PancakeGame(generatePuzzle(diff, Math.random, this.lastPuzzle), mode);
+        this.lastPuzzle = this.game.stack.slice();
         this.roundStartMs = Date.now();
         this.hudTimeMs = -1;
         this.stackView.build(this.game.stack);

@@ -171,9 +171,18 @@ def _best_per_player(metric: str, province: str = "", city: str = ""):
         same.append(peer.city == Score.city)
 
     if metric == "time":
-        better = or_(peer.time_ms < Score.time_ms, and_(peer.time_ms == Score.time_ms, peer.steps < Score.steps))
+        better = or_(
+            peer.time_ms < Score.time_ms,
+            and_(peer.time_ms == Score.time_ms, peer.steps < Score.steps),
+            # 步数与用时完全相同时只保留最早的一条，避免同一玩家重复占榜
+            and_(peer.time_ms == Score.time_ms, peer.steps == Score.steps, peer.id < Score.id),
+        )
     else:
-        better = or_(peer.steps < Score.steps, and_(peer.steps == Score.steps, peer.time_ms < Score.time_ms))
+        better = or_(
+            peer.steps < Score.steps,
+            and_(peer.steps == Score.steps, peer.time_ms < Score.time_ms),
+            and_(peer.steps == Score.steps, peer.time_ms == Score.time_ms, peer.id < Score.id),
+        )
     return ~select(peer.id).where(and_(*same, better)).exists()
 
 
