@@ -3,8 +3,8 @@
 #   DOUYIN_SECRET=你的小游戏 Secret（必填，才能用 code2session 换真实 openid）
 #   DATABASE_URL=mysql+pymysql://user:pass@host:3306/db?charset=utf8mb4（不填则用容器内 SQLite）
 #   AMAP_KEY=高德 Web 服务 key（不填则客户端降级手选省份）
-# 基础镜像走 DaoCloud 公共镜像源，避免抖音云构建机访问 Docker Hub 超时。
-FROM docker.m.daocloud.io/library/python:3.11-slim
+# 基础镜像使用抖音云官方提供的大陆可访问镜像源，避免 Docker Hub 访问失败。
+FROM public-cn-beijing.cr.volces.com/public/python:3.9.15
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
