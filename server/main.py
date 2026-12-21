@@ -69,6 +69,12 @@ def health():
     return {"status": "ok", "database": "sqlite" if str(engine.url).startswith("sqlite") else "mysql"}
 
 
+@app.get("/v1/ping")
+def ping():
+    """抖音云通过该接口判断服务存活，必须返回 200。"""
+    return {"status": "ok"}
+
+
 @app.post("/api/v1/login", response_model=LoginOut)
 async def login(body: LoginIn):
     """抖音 code2session 换 openid；未配置 AppID/Secret 时让客户端使用本地匿名 ID。"""

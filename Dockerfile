@@ -9,15 +9,18 @@ FROM public-cn-beijing.cr.volces.com/public/python:3.9.15
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-WORKDIR /app
+WORKDIR /opt/application
 
 COPY server/requirements.txt ./requirements.txt
-# 使用国内 PyPI 镜像并加重试，避免构建机下载超时；清华源失败时回退阿里云
-RUN pip install --no-cache-dir --retries 5 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt \
-    || pip install --no-cache-dir --retries 5 --timeout 60 -i https://mirrors.aliyun.com/pypi/simple -r requirements.txt
+# 依赖 wheel 已随仓库提供，构建时完全不走 PyPI，规避云端构建机下载限速
+COPY server/wheels/ /tmp/wheels/
+RUN pip install --no-cache-dir --no-index --find-links=/tmp/wheels -r requirements.txt \
+    && rm -rf /tmp/wheels
 
-COPY server/ ./
+COPY server/*.py server/run.sh ./
+RUN chmod a+x run.sh
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# 抖音云固定读取 /opt/application/run.sh 启动服务
+CMD ["/opt/application/run.sh"]

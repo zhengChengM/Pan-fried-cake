@@ -1,0 +1,3 @@
+# 启动脚本必须保持 LF，否则容器内会出现 bad interpreter
+*.sh text eol=lf
+Dockerfile text eol=lf
