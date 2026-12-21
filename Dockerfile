@@ -3,15 +3,21 @@
 #   DOUYIN_SECRET=你的小游戏 Secret（必填，才能用 code2session 换真实 openid）
 #   DATABASE_URL=mysql+pymysql://user:pass@host:3306/db?charset=utf8mb4（不填则用容器内 SQLite）
 #   AMAP_KEY=高德 Web 服务 key（不填则客户端降级手选省份）
-FROM python:3.11-slim
+# 基础镜像走 DaoCloud 公共镜像源，避免抖音云构建机访问 Docker Hub 超时。
+FROM docker.m.daocloud.io/library/python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
 COPY server/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+# 使用国内 PyPI 镜像并加重试，避免构建机下载超时；清华源失败时回退阿里云
+RUN pip install --no-cache-dir --retries 5 --timeout 60 -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt \
+    || pip install --no-cache-dir --retries 5 --timeout 60 -i https://mirrors.aliyun.com/pypi/simple -r requirements.txt
 
 COPY server/ ./
 
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
