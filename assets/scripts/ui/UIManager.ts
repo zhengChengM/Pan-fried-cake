@@ -3,7 +3,7 @@
  * 全部由代码创建，不依赖预制体；GameScene 只负责调这里的方法。
  */
 
-import { BlockInputEvents, Color, Graphics, Label, Node, Tween, tween, UITransform, Vec3 } from 'cc';
+import { BlockInputEvents, Color, Graphics, Label, Node, Tween, tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { DIFFICULTIES, DifficultyConfig, DifficultyKey, GameMode, getDifficulty } from '../core/PancakeGame';
 import { loadBest } from '../core/Storage';
 import { BoardRow, fetchBoard } from '../platform/LeaderboardService';
@@ -28,6 +28,12 @@ export interface UIManagerCallbacks {
     onRestart(): void;
     onNextRound(): void;
     onRetry(): void;
+    /** 看广告换取最优解提示 */
+    onHint(): void;
+    /** 限步失败后看广告 +2 步复活 */
+    onReviveAd(): void;
+    /** 限步失败后看广告撤销一步 */
+    onUndoAd(): void;
 }
 
 /** 压缩后的难度行：一行展示难度、煎饼数量与最佳记录 */
@@ -149,6 +155,7 @@ export class UIManager {
     private difficultyLabel!: Label;
     private stepsLabel!: Label;
     private undoButton!: ButtonView;
+    private hintButton!: ButtonView;
     private restartButton!: ButtonView;
     private backButton!: ButtonView;
     private leaderboard!: LeaderboardPanel;
@@ -192,6 +199,12 @@ export class UIManager {
     private failDetail!: Label;
     private winCard!: Node;
     private failCard!: Node;
+    private adUndoButton!: ButtonView;
+
+    private toastLayer!: Node;
+    private toastPanel!: Node;
+    private toastLabel!: Label;
+    private toastOpacity!: UIOpacity;
 
     constructor(root: Node) {
         this.root = root;
@@ -206,6 +219,7 @@ export class UIManager {
         this.buildMenu();
         this.buildWinPanel();
         this.buildFailPanel();
+        this.buildToast();
         this.leaderboard = new LeaderboardPanel(this.root, this.width, this.height);
 
         this.hideMenu();
@@ -217,11 +231,12 @@ export class UIManager {
     relayout(width: number, height: number): void {
         this.width = width;
         this.height = height;
-        for (const layer of [this.hudLayer, this.menuLayer, this.winLayer, this.failLayer]) {
+        for (const layer of [this.hudLayer, this.menuLayer, this.winLayer, this.failLayer, this.toastLayer]) {
             layer.getComponent(UITransform)?.setContentSize(width, height);
         }
         this.layoutHud();
         this.layoutMenu();
+        this.toastPanel?.setPosition(0, -height / 2 + 300, 0);
         this.leaderboard.relayout(width, height);
     }
 
@@ -273,6 +288,26 @@ export class UIManager {
         this.restartButton.setEnabled(enabled);
     }
 
+    /** 提示按钮：每局只能免费用一次，用完置灰 */
+    setHintEnabled(enabled: boolean): void {
+        this.hintButton.setEnabled(enabled);
+    }
+
+    /** 轻量提示条，用于“广告暂未开放”“已恢复 2 步”等反馈 */
+    showToast(message: string): void {
+        this.toastLabel.string = message;
+        this.toastLayer.active = true;
+        Tween.stopAllByTarget(this.toastOpacity);
+        this.toastOpacity.opacity = 255;
+        tween(this.toastOpacity)
+            .delay(1.4)
+            .to(0.35, { opacity: 0 })
+            .call(() => {
+                this.toastLayer.active = false;
+            })
+            .start();
+    }
+
     setHudVisible(visible: boolean): void {
         this.hudLayer.active = visible;
     }
@@ -316,8 +351,9 @@ export class UIManager {
         this.popIn(this.winCard);
     }
 
-    showFail(optimal: number, budget: number): void {
-        this.failDetail.string = `步数用尽（预算 ${budget} 步）\n最优解法只要 ${optimal} 步`;
+    showFail(optimal: number, budget: number, canUndo: boolean): void {
+        this.failDetail.string = `预算 ${budget} 步 · 最优解法 ${optimal} 步`;
+        this.adUndoButton.setEnabled(canUndo);
         this.failLayer.active = true;
         this.popIn(this.failCard);
     }
@@ -349,27 +385,36 @@ export class UIManager {
         this.stepsLabel = createLabel(this.hudLayer, '', 26, hexColor(COLOR_TEXT_DIM));
 
         const bottom = createNode('BottomBar', this.hudLayer, this.width, 200);
-        this.undoButton = new ButtonView(bottom, '撤销', 190, 88, {
+        this.undoButton = new ButtonView(bottom, '撤销', 158, 88, {
             fill: '#332823',
-            fontSize: 30,
+            fontSize: 28,
             variant: 'soft',
             stroke: '#4F7FB0',
             icon: '↺',
         });
         this.undoButton.onClick(() => this.callbacks?.onUndo());
 
-        this.restartButton = new ButtonView(bottom, '重开', 190, 88, {
+        this.hintButton = new ButtonView(bottom, '提示', 158, 88, {
             fill: '#332823',
-            fontSize: 30,
+            fontSize: 28,
+            variant: 'soft',
+            stroke: '#6FA36B',
+            icon: '?',
+        });
+        this.hintButton.onClick(() => this.callbacks?.onHint());
+
+        this.restartButton = new ButtonView(bottom, '重开', 158, 88, {
+            fill: '#332823',
+            fontSize: 28,
             variant: 'soft',
             stroke: '#C08A4A',
             icon: '↻',
         });
         this.restartButton.onClick(() => this.callbacks?.onRestart());
 
-        this.backButton = new ButtonView(bottom, '返回', 190, 88, {
+        this.backButton = new ButtonView(bottom, '返回', 158, 88, {
             fill: '#332823',
-            fontSize: 30,
+            fontSize: 28,
             variant: 'outline',
             stroke: '#6B5E57',
             icon: '‹',
@@ -387,12 +432,14 @@ export class UIManager {
         const bottom = this.hudLayer.getChildByName('BottomBar');
         if (bottom) {
             bottom.setPosition(0, -halfH + 100, 0);
-            const gap = 26;
-            const totalWidth = 190 * 3 + gap * 2;
-            const startX = -totalWidth / 2 + 95;
+            const gap = 18;
+            const width = 158;
+            const totalWidth = width * 4 + gap * 3;
+            const startX = -totalWidth / 2 + width / 2;
             this.undoButton.node.setPosition(startX, 0, 0);
-            this.restartButton.node.setPosition(startX + 190 + gap, 0, 0);
-            this.backButton.node.setPosition(startX + (190 + gap) * 2, 0, 0);
+            this.hintButton.node.setPosition(startX + (width + gap), 0, 0);
+            this.restartButton.node.setPosition(startX + (width + gap) * 2, 0, 0);
+            this.backButton.node.setPosition(startX + (width + gap) * 3, 0, 0);
         }
     }
 
@@ -759,34 +806,64 @@ export class UIManager {
         dimG.rect(-2000, -2000, 4000, 4000);
         dimG.fill();
 
-        const card = createPanel(this.failLayer, 580, 520, 32, hexColor('#312723'), hexColor(COLOR_CARD_BORDER));
+        const card = createPanel(this.failLayer, 560, 460, 32, hexColor('#312723'), hexColor(COLOR_CARD_BORDER));
         card.setPosition(0, 0, 0);
         this.failCard = card;
 
-        const title = createLabel(card, '步数用尽', 48, hexColor(COLOR_DANGER), { bold: true });
-        title.node.setPosition(0, 180, 0);
+        const title = createLabel(card, '步数用尽', 46, hexColor(COLOR_DANGER), { bold: true });
+        title.node.setPosition(0, 176, 0);
 
-        this.failDetail = createLabel(card, '', 26, hexColor(COLOR_TEXT_DIM));
-        this.failDetail.node.setPosition(0, 76, 0);
+        this.failDetail = createLabel(card, '', 24, hexColor(COLOR_TEXT_DIM));
+        this.failDetail.node.setPosition(0, 104, 0);
 
-        const retry = new ButtonView(card, '再试一次', 460, 96, {
+        // 两个看广告的复活入口并排，主操作放上面一排
+        const revive = new ButtonView(card, '看广告 +2 步', 236, 88, {
             fill: COLOR_PRIMARY,
-            fontSize: 32,
+            fontSize: 28,
             variant: 'gradient',
             shadow: true,
+            icon: '▶',
+        });
+        revive.onClick(() => this.callbacks?.onReviveAd());
+        revive.node.setPosition(-124, 18, 0);
+
+        this.adUndoButton = new ButtonView(card, '看广告撤销', 236, 88, {
+            fill: '#332823',
+            fontSize: 28,
+            variant: 'soft',
+            stroke: '#4F7FB0',
+            icon: '↺',
+        });
+        this.adUndoButton.onClick(() => this.callbacks?.onUndoAd());
+        this.adUndoButton.node.setPosition(124, 18, 0);
+
+        const retry = new ButtonView(card, '再试一次', 236, 88, {
+            fill: '#332823',
+            fontSize: 28,
+            variant: 'soft',
+            stroke: '#C08A4A',
             icon: '↻',
         });
         retry.onClick(() => this.callbacks?.onRetry());
-        retry.node.setPosition(0, -50, 0);
+        retry.node.setPosition(-124, -96, 0);
 
-        const home = new ButtonView(card, '返回选择', 460, 96, {
+        const home = new ButtonView(card, '返回选择', 236, 88, {
             fill: '#332823',
-            fontSize: 32,
+            fontSize: 28,
             variant: 'outline',
             stroke: COLOR_CARD_BORDER,
             icon: '‹',
         });
         home.onClick(() => this.callbacks?.onBackToMenu());
-        home.node.setPosition(0, -166, 0);
+        home.node.setPosition(124, -96, 0);
+    }
+
+    private buildToast(): void {
+        this.toastLayer = createNode('Toast', this.root, this.width, this.height);
+        this.toastPanel = createPanel(this.toastLayer, 460, 64, 32, hexColor('#3A2F29', 245), hexColor(COLOR_CARD_BORDER));
+        this.toastPanel.setPosition(0, -this.height / 2 + 300, 0);
+        this.toastLabel = createLabel(this.toastPanel, '', 24, hexColor(COLOR_TEXT));
+        this.toastOpacity = this.toastPanel.addComponent(UIOpacity);
+        this.toastLayer.active = false;
     }
 }

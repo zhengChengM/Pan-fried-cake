@@ -156,3 +156,46 @@ function search(
 export function clearOptimalCache(): void {
     cache.clear();
 }
+
+/**
+ * 给出一步最优走法（返回翻转前 k 个，k 从 2 开始）。
+ * 用于「看广告提示」：只返回最优解路径的第一步，0 表示无需翻转或找不到。
+ */
+export function nextOptimalFlip(stack: readonly number[]): number {
+    if (stack.length < 2 || isSorted(stack)) {
+        return 0;
+    }
+    const limit = optimalSteps(stack);
+    if (limit <= 0) {
+        return 0;
+    }
+    const path: number[] = [];
+    return searchPath(stack.slice(), limit, path) && path.length > 0 ? path[0] : 0;
+}
+
+function searchPath(stack: number[], remaining: number, path: number[]): boolean {
+    if (isSorted(stack)) {
+        return true;
+    }
+    if (remaining <= 0) {
+        return false;
+    }
+    const n = stack.length;
+    const lastK = path.length > 0 ? path[path.length - 1] : 0;
+    for (let k = 2; k <= n; k++) {
+        if (k === lastK) {
+            continue;
+        }
+        const next = flipTop(stack, k);
+        // 剩余步数必须至少覆盖剩余启发值，否则这条路一定不是最优解
+        if (heuristic(next) > remaining - 1) {
+            continue;
+        }
+        path.push(k);
+        if (searchPath(next, remaining - 1, path)) {
+            return true;
+        }
+        path.pop();
+    }
+    return false;
+}

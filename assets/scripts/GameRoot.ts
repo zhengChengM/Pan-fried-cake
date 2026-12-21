@@ -6,6 +6,7 @@
 import { _decorator, Component, ResolutionPolicy, UITransform, view } from 'cc';
 import { AudioManager } from './audio/AudioManager';
 import { GameScene } from './game/GameScene';
+import { warmUpIdentity } from './platform/LeaderboardService';
 import { createNode } from './ui/UIFactory';
 
 const { ccclass } = _decorator;
@@ -33,6 +34,9 @@ export class GameRoot extends Component {
 
         view.on('canvas-resize', this.onResize, this);
         view.on('design-resolution-changed', this.onResize, this);
+
+        // 静默自动登录，提前换取 openid；不会阻塞首屏
+        warmUpIdentity();
 
         // 首帧之后 Canvas 尺寸才真正稳定，这里补一次排版
         this.scheduleOnce(() => this.onResize(), 0);

@@ -253,6 +253,14 @@ export function hasApiBaseConfigured(): boolean {
     return getApiBase().indexOf('example.com') < 0;
 }
 
+/** 启动时静默预登录：提前完成 tt.login 与 openid 换取，失败静默不影响游戏 */
+export function warmUpIdentity(): void {
+    if (!hasApiBaseConfigured()) {
+        return;
+    }
+    getPlayerId().catch(() => undefined);
+}
+
 // ------------------------------------------------------------ 成绩上报
 
 export interface SubmitScoreParams {

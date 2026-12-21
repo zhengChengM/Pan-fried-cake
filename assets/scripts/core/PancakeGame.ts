@@ -140,12 +140,13 @@ export class PancakeGame {
     /** 开局局面的最优步数 */
     readonly optimal: number;
     /** 限步挑战的步数预算；经典模式为 Infinity */
-    readonly budget: number;
+    readonly baseBudget: number;
 
     private readonly initial: number[];
     private _stack: number[];
     private _history: number[][] = [];
     private _moves = 0;
+    private _extraBudget = 0;
 
     constructor(stack: number[], mode: GameMode = 'classic') {
         this.initial = stack.slice();
@@ -153,7 +154,24 @@ export class PancakeGame {
         this.size = stack.length;
         this.mode = mode;
         this.optimal = optimalSteps(this.initial);
-        this.budget = mode === 'limited' ? this.optimal + 1 : Number.POSITIVE_INFINITY;
+        this.baseBudget = mode === 'limited' ? this.optimal + 1 : Number.POSITIVE_INFINITY;
+    }
+
+    /** 当前总预算：基础预算 + 看广告获得的额外步数 */
+    get budget(): number {
+        return Number.isFinite(this.baseBudget) ? this.baseBudget + this._extraBudget : Number.POSITIVE_INFINITY;
+    }
+
+    /** 看广告复活：增加可用步数 */
+    addBudget(steps: number): void {
+        if (Number.isFinite(this.baseBudget)) {
+            this._extraBudget += Math.max(0, steps);
+        }
+    }
+
+    /** 本局是否已经用广告加过步数 */
+    get revived(): boolean {
+        return this._extraBudget > 0;
     }
 
     get stack(): readonly number[] {
@@ -214,5 +232,6 @@ export class PancakeGame {
         this._stack = this.initial.slice();
         this._history = [];
         this._moves = 0;
+        this._extraBudget = 0;
     }
 }

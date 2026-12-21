@@ -6,10 +6,12 @@
 import { _decorator, Component, Graphics, Node, UITransform } from 'cc';
 import { AudioManager } from '../audio/AudioManager';
 import { DifficultyKey, GameMode, PancakeGame, generatePuzzle, getDifficulty } from '../core/PancakeGame';
+import { nextOptimalFlip } from '../core/OptimalTable';
 import { StateMachine } from '../core/StateMachine';
 import { saveBest } from '../core/Storage';
 import { submitCloudBest, submitScore } from '../platform/LeaderboardService';
 import { vibrateShort } from '../platform/PlatformAdapter';
+import { showRewardAd } from '../platform/RewardAd';
 import { createNode, drawVerticalGradient, hexColor } from '../ui/UIFactory';
 import { UIManager } from '../ui/UIManager';
 import { burstConfetti } from './Confetti';
@@ -38,6 +40,8 @@ export class GameScene extends Component {
     private bg: Graphics | null = null;
     private width = 720;
     private height = 1280;
+    /** 本局是否已经用过一次提示 */
+    private hintUsed = false;
 
     /** 本局开始时间戳（毫秒），用于时间榜计时 */
     private roundStartMs = 0;
@@ -66,6 +70,9 @@ export class GameScene extends Component {
             onRestart: () => this.restart(),
             onNextRound: () => this.startRound(this.diff, this.mode),
             onRetry: () => this.restart(),
+            onHint: () => this.useHint(),
+            onReviveAd: () => this.reviveWithAd(),
+            onUndoAd: () => this.undoWithAd(),
         };
 
         // 撒花单独一层，保证盖在弹窗之上
@@ -131,6 +138,8 @@ export class GameScene extends Component {
         this.ui.setHudVisible(true);
         this.ui.setUndoEnabled(false);
         this.ui.setRestartEnabled(true);
+        this.hintUsed = false;
+        this.ui.setHintEnabled(true);
         this.ui.setTime(0);
         this.updateHud();
         this.fsm.set('idle');
@@ -192,6 +201,7 @@ export class GameScene extends Component {
         const game = this.game!;
         this.fsm.set('won');
         this.stackView.setInteractive(false);
+        this.ui.setHintEnabled(false);
         this.updateHud();
 
         // 结算用时：从开局到最后一翻完成
@@ -220,8 +230,9 @@ export class GameScene extends Component {
         this.fsm.set('failed');
         this.stackView.setInteractive(false);
         this.ui.setUndoEnabled(false);
+        this.ui.setHintEnabled(false);
         this.sfx?.play('fail');
-        this.ui.showFail(game.optimal, game.budget);
+        this.ui.showFail(game.optimal, game.budget, game.canUndo);
     }
 
     private undo(): void {
@@ -245,6 +256,8 @@ export class GameScene extends Component {
         this.unscheduleAllCallbacks();
         this.ui.hidePopups();
         game.reset();
+        this.hintUsed = false;
+        this.ui.setHintEnabled(true);
         this.roundStartMs = Date.now();
         this.hudTimeMs = -1;
         this.stackView.build(game.stack);
@@ -264,6 +277,86 @@ export class GameScene extends Component {
         this.ui.setHudVisible(false);
         this.stackView.build([]);
         this.ui.showMenu();
+    }
+
+    /** 看广告换一次最优解提示：高亮最优走法要翻的煎饼 */
+    private useHint(): void {
+        const game = this.game;
+        if (!game || !this.fsm.canInteract || this.hintUsed) {
+            return;
+        }
+        this.ui.setHintEnabled(false);
+        showRewardAd().then((ok) => {
+            if (!ok) {
+                this.ui.setHintEnabled(true);
+                this.ui.showToast('广告暂未开放，稍后再试');
+                return;
+            }
+            // 广告播放期间玩家可能已经操作或退出，局面变了就作废
+            if (!this.game || this.game !== game || !this.fsm.canInteract) {
+                return;
+            }
+            this.hintUsed = true;
+            const k = nextOptimalFlip(this.game.stack);
+            if (k >= 2) {
+                this.stackView.highlightTop(k, true);
+                this.scheduleOnce(() => this.stackView.clearHighlight(), 1.8);
+                this.ui.showToast(`提示：翻转前 ${k} 个`);
+            } else {
+                this.ui.showToast('这一步已经是最优走法');
+            }
+        });
+    }
+
+    /** 限步失败后看广告 +2 步继续 */
+    private reviveWithAd(): void {
+        const game = this.game;
+        if (!game || this.fsm.phase !== 'failed') {
+            return;
+        }
+        showRewardAd().then((ok) => {
+            if (!ok) {
+                this.ui.showToast('广告暂未开放，稍后再试');
+                return;
+            }
+            if (!this.game || this.game !== game || this.fsm.phase !== 'failed') {
+                return;
+            }
+            this.game.addBudget(2);
+            this.ui.hidePopups();
+            this.stackView.setInteractive(true);
+            this.ui.setUndoEnabled(this.game.canUndo);
+            this.ui.setHintEnabled(!this.hintUsed);
+            this.updateHud();
+            this.fsm.set('idle');
+            this.ui.showToast('已恢复 2 步');
+        });
+    }
+
+    /** 限步失败后看广告撤销一步 */
+    private undoWithAd(): void {
+        const game = this.game;
+        if (!game || this.fsm.phase !== 'failed' || !game.canUndo) {
+            return;
+        }
+        showRewardAd().then((ok) => {
+            if (!ok) {
+                this.ui.showToast('广告暂未开放，稍后再试');
+                return;
+            }
+            if (!this.game || this.game !== game || this.fsm.phase !== 'failed') {
+                return;
+            }
+            this.game.undo();
+            this.stackView.build(this.game.stack);
+            this.ui.hidePopups();
+            this.stackView.setInteractive(true);
+            this.ui.setUndoEnabled(this.game.canUndo);
+            this.ui.setHintEnabled(!this.hintUsed);
+            this.updateHud();
+            this.fsm.set('idle');
+            this.ui.showToast('已撤销一步');
+        });
     }
 
     private updateHud(): void {
