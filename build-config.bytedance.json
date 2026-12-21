@@ -1,0 +1,11 @@
+{
+  "platform": "bytedance-mini-game",
+  "debug": true,
+  "outputName": "bytedance-mini-game",
+  "packages": {
+    "bytedance-mini-game": {
+      "appid": "tt3b984d25a5ef554602",
+      "orientation": "portrait"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  /* 基础配置由 Cocos Creator 生成，请勿手动修改 extends 这一行 */
+  "extends": "./temp/tsconfig.cocos.json",
+  "compilerOptions": {
+    "strict": false
+  }
+}

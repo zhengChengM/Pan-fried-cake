@@ -1,0 +1,13 @@
+# 只把 server/ 送进镜像，排除客户端工程与构建缓存，减少云端构建时间
+assets/
+build/
+library/
+temp/
+profiles/
+local/
+native/
+node_modules/
+.git/
+*.log
+server/__pycache__/
+server/pancake.db
